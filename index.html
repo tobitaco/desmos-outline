@@ -1,0 +1,238 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Desmos outline maker</title>
+<meta name="claude:search" content="Turns a picture into an outline made of cubic Bézier curves. Upload an image, adjust the edge settings, preview the curves and copy the equations into the Desmos graphing calculator.">
+<style>
+:root{--bg:#f5f8fc;--card:#fff;--ink:#14233b;--mute:#566683;--line:#cddaea;--curve:#2d70b3;box-sizing:border-box;color-scheme:light;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#101a2b;--card:#17243a;--ink:#e8eef8;--mute:#9fb0cb;--line:#2c3e5c;--curve:#6fb1f2;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#101a2b;--card:#17243a;--ink:#e8eef8;--mute:#9fb0cb;--line:#2c3e5c;--curve:#6fb1f2;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:20px}h1{margin:0 0 4px;font-size:1.8rem}p{color:var(--mute);margin:4px 0 12px}
+canvas{width:100%;background:var(--card) linear-gradient(var(--line) 1px,transparent 1px) 0 0/24px 24px;border:1px solid var(--line);display:block;margin:12px 0}
+label{display:grid;grid-template-columns:9em 1fr 3em;gap:8px;align-items:center}input[type=range]{width:100%;accent-color:var(--curve)}
+button,select{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid var(--curve);background:var(--card);color:var(--ink)}
+button{background:var(--curve);color:var(--bg);font-weight:600}
+textarea{width:100%;height:130px;margin-top:10px;background:var(--card);color:var(--ink);border:1px solid var(--line);font:12px ui-monospace,monospace}
+</style>
+<main>
+<h1>Desmos outline maker</h1>
+<p>Choose an image or a short video. High-contrast pictures with simple backgrounds work best. It stays on your device.</p>
+<input type="file" id="file" accept="image/*,video/*">
+<p>Video frames per second <select id="fps"><option>5</option><option selected>10</option><option>15</option></select> (first 100 frames)</p>
+<canvas id="cv" width="600" height="400"></canvas>
+<p><input type="checkbox" id="bg" aria-label="Remove background"> Remove background</p>
+<label>Removal strength <input type="range" id="bgt" min="10" max="150" value="45"><output></output></label>
+<label>Resolution <input type="range" id="size" min="150" max="900" step="50" value="500"><output></output></label>
+<label>Edge threshold <input type="range" id="th" min="10" max="200" value="60"><output></output></label>
+<label>Smoothing <input type="range" id="blur" min="0" max="5" value="2"><output></output></label>
+<label>Shortest line <input type="range" id="min" min="3" max="80" value="12"><output></output></label>
+<label>Curve tolerance <input type="range" id="tol" min="0.5" max="8" step="0.5" value="2"><output></output></label>
+<p id="stat">No image yet.</p>
+<select id="mode"><option value="list">Compact (fast to paste)</option><option value="each">One equation per curve</option></select>
+<button id="copy">Copy equations</button>
+<textarea id="out" readonly aria-label="Desmos equations"></textarea>
+<p>In Desmos, click an empty expression line and paste. If the curves don’t show, check that each parameter t runs from 0 to 1, then zoom to fit.</p>
+<p>Video: press play on the f slider (range 1 to the frame count, step 1). Or open the ticker at the top of the expression list, enter <b>a</b> as its action and set the step in milliseconds to 1000 ÷ frames per second.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);let img,curves=[],H=0,timer;
+
+function subject(d,w,h){
+  const n=w*h,bins={};let total=0;
+  const add1=i=>{const k=[0,1,2].map(c=>d[4*i+c]>>5).join();const b=bins[k]||(bins[k]=[0,0,0,0]);for(let c=0;c<3;c++)b[c]+=d[4*i+c];b[3]++;total++};
+  for(let i=0;i<w;i++)add1(i);
+  for(let j=1;j<h;j++){add1(j*w);add1(j*w+w-1)}
+  const pal=Object.values(bins).filter(b=>b[3]>total*.04).map(b=>[b[0]/b[3],b[1]/b[3],b[2]/b[3]]);
+  const t=+$('bgt').value,like=i=>pal.some(p=>Math.hypot(d[4*i]-p[0],d[4*i+1]-p[1],d[4*i+2]-p[2])<t);
+  const near=i=>[i%w?i-1:-1,i%w<w-1?i+1:-1,i-w,i+w].filter(j=>j>=0&&j<n);
+  const bg=new Uint8Array(n),q=[];
+  const visit=i=>{if(!bg[i]&&like(i)){bg[i]=1;q.push(i)}};
+  for(let i=0;i<n;i++)if(i<w||i%w===0||i%w===w-1)visit(i);
+  while(q.length)near(q.pop()).forEach(visit);
+  const seen=new Uint8Array(n),parts=[];
+  for(let s=0;s<n;s++){
+    if(bg[s]||seen[s])continue;
+    const part=[s];seen[s]=1;
+    for(let k=0;k<part.length;k++)for(const j of near(part[k]))if(!bg[j]&&!seen[j]){seen[j]=1;part.push(j)}
+    parts.push(part);
+  }
+  const big=parts.reduce((m,p)=>Math.max(m,p.length),0),keep=new Uint8Array(n);
+  for(const p of parts)if(p.length>=big*.15)for(const i of p){
+    for(let y=-3;y<=3;y++)for(let x=-3;x<=3;x++){const j=i+y*w+x;if(j>=0&&j<n)keep[j]=1}
+  }
+  return keep;
+}
+
+function edges(w,h){
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(img,0,0,w,h);
+  const d=x.getImageData(0,0,w,h).data,n=w*h;
+  const keep=$('bg').checked?subject(d,w,h):null;
+  let g=new Float32Array(n);
+  for(let i=0;i<n;i++)g[i]=.299*d[4*i]+.587*d[4*i+1]+.114*d[4*i+2];
+  const at=(a,i,j)=>a[Math.min(h-1,Math.max(0,j))*w+Math.min(w-1,Math.max(0,i))];
+  for(let k=0;k<+$('blur').value;k++){
+    for(const [dx,dy] of [[1,0],[0,1]]){
+      const o=new Float32Array(n);
+      for(let j=0;j<h;j++)for(let i=0;i<w;i++)o[j*w+i]=(at(g,i-dx,j-dy)+2*g[j*w+i]+at(g,i+dx,j+dy))/4;
+      g=o;
+    }
+  }
+  const m=new Float32Array(n),dir=new Uint8Array(n),step=[1,w+1,w,w-1];
+  for(let j=1;j<h-1;j++)for(let i=1;i<w-1;i++){
+    const p=(a,b)=>g[(j+b)*w+i+a];
+    const gx=p(1,-1)+2*p(1,0)+p(1,1)-p(-1,-1)-2*p(-1,0)-p(-1,1);
+    const gy=p(-1,1)+2*p(0,1)+p(1,1)-p(-1,-1)-2*p(0,-1)-p(1,-1);
+    m[j*w+i]=Math.hypot(gx,gy);
+    dir[j*w+i]=Math.round((Math.atan2(gy,gx)+Math.PI)/(Math.PI/4))%4;
+  }
+  const hi=+$('th').value,lo=hi*.4,thin=new Uint8Array(n),e=new Uint8Array(n),stack=[];
+  for(let i=w;i<n-w;i++){
+    const s=step[dir[i]];
+    if((!keep||keep[i])&&m[i]>lo&&m[i]>=m[i-s]&&m[i]>m[i+s]){thin[i]=1;if(m[i]>hi){e[i]=1;stack.push(i)}}
+  }
+  const nb=[-1,1,-w,w,-w-1,-w+1,w-1,w+1];
+  while(stack.length){const i=stack.pop();for(const o of nb)if(thin[i+o]&&!e[i+o]){e[i+o]=1;stack.push(i+o)}}
+  return{e,nb};
+}
+
+function trace(w,h){
+  const{e,nb}=edges(w,h),paths=[];
+  const walk=s=>{const out=[];let i=s;for(;;){const o=nb.find(o=>e[i+o]);if(o===undefined)return out;i+=o;e[i]=0;out.push(i)}};
+  const run=s=>{
+    if(!e[s])return;e[s]=0;
+    const a=walk(s),b=walk(s),p=[...a.reverse(),s,...b].map(i=>[i%w,h-Math.floor(i/w)]);
+    if(p.length>=+$('min').value)paths.push(p);
+  };
+  for(let i=0;i<e.length;i++)if(e[i]&&nb.filter(o=>e[i+o]).length===1)run(i);
+  for(let i=0;i<e.length;i++)run(i);
+  return paths.map(p=>{
+    for(let k=0;k<2;k++)p=p.map((q,i)=>i&&i<p.length-1?[0,1].map(d=>(p[i-1][d]+2*q[d]+p[i+1][d])/4):q);
+    return p;
+  });
+}
+
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1]],add=(a,b,s=1)=>[a[0]+b[0]*s,a[1]+b[1]*s],dot=(a,b)=>a[0]*b[0]+a[1]*b[1],unit=a=>{const l=Math.hypot(...a)||1;return[a[0]/l,a[1]/l]};
+const bez=(c,t)=>{const u=1-t;return[0,1].map(d=>u*u*u*c[0][d]+3*u*u*t*c[1][d]+3*u*t*t*c[2][d]+t*t*t*c[3][d])};
+
+function fit(p,t1,t2,tol,out){
+  const a=p[0],b=p[p.length-1],len=Math.hypot(...sub(b,a));
+  if(p.length<3){out.push([a,add(a,t1,len/3),add(b,t2,len/3),b]);return}
+  const u=[0];for(let i=1;i<p.length;i++)u.push(u[i-1]+Math.hypot(...sub(p[i],p[i-1])));
+  const total=u[u.length-1];u.forEach((v,i)=>u[i]=v/total);
+  let c00=0,c01=0,c11=0,x0=0,x1=0;
+  p.forEach((q,i)=>{
+    const t=u[i],s=1-t,A=[t1[0]*3*s*s*t,t1[1]*3*s*s*t],B=[t2[0]*3*s*t*t,t2[1]*3*s*t*t];
+    const r=sub(q,bez([a,a,b,b],t));
+    c00+=dot(A,A);c01+=dot(A,B);c11+=dot(B,B);x0+=dot(A,r);x1+=dot(B,r);
+  });
+  const det=c00*c11-c01*c01;
+  let l=(x0*c11-x1*c01)/det,r=(c00*x1-c01*x0)/det;
+  if(!(l>0&&r>0&&l<total&&r<total))l=r=len/3||total/4;
+  const c=[a,add(a,t1,l),add(b,t2,r),b];
+  let worst=0,at=p.length>>1;
+  p.forEach((q,i)=>{const e=Math.hypot(...sub(bez(c,u[i]),q));if(e>worst){worst=e;at=i}});
+  if(worst<=tol){out.push(c);return}
+  at=Math.min(p.length-2,Math.max(1,at));
+  const m=unit(sub(p[at-1],p[at+1]));
+  fit(p.slice(0,at+1),t1,m,tol,out);fit(p.slice(at),[-m[0],-m[1]],t2,tol,out);
+}
+
+let frames=null,all=[],job=0,player;
+const num=v=>+v.toFixed(1);
+function curvesFor(src){
+  img=src;
+  const k=+$('size').value/Math.max(img.width,img.height),w=Math.max(3,Math.round(img.width*k)),h=Math.max(3,Math.round(img.height*k));
+  H=h;const out=[];
+  for(const p of trace(w,h)){
+    const n=p.length-1,j=Math.min(3,n);
+    fit(p,unit(sub(p[j],p[0])),unit(sub(p[n-j],p[n])),+$('tol').value,out);
+  }
+  return{out,w,h};
+}
+function draw({out,w,h}){
+  const cv=$('cv');cv.width=w*2;cv.height=h*2;
+  const x=cv.getContext('2d');x.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue('--curve');x.lineWidth=2;x.beginPath();
+  for(const c of out){const q=c.map(p=>[p[0]*2,(h-p[1])*2]);x.moveTo(...q[0]);x.bezierCurveTo(...q[1],...q[2],...q[3])}
+  x.stroke();
+}
+async function update(){
+  document.querySelectorAll('input[type=range]').forEach(r=>r.nextElementSibling.value=r.value);
+  const id=++job;clearInterval(player);
+  if(!img)return;
+  const src=frames||[img];all=[];$('out').value='';
+  for(let i=0;i<src.length;i++){
+    if(frames){$('stat').textContent=`Tracing frame ${i+1} of ${src.length}…`;await new Promise(r=>setTimeout(r));if(id!==job)return}
+    all.push(curvesFor(src[i]));
+  }
+  let i=0;draw(all[0]);
+  if(frames)player=setInterval(()=>draw(all[i=(i+1)%all.length]),1000/+$('fps').value);
+  write();
+}
+function write(){
+  if(!all.length)return;
+  const list=$('mode').value==='list'||!!frames;
+  const poly=(c,d)=>`(1-t)^{3}${c(0,d)}+3(1-t)^{2}t${c(1,d)}+3(1-t)t^{2}${c(2,d)}+t^{3}${c(3,d)}`;
+  const line=out=>{const c=(k,d)=>`\\cdot\\left[${out.map(q=>num(q[k][d])).join(',')}\\right]`;return`\\left(${poly(c,0)},${poly(c,1)}\\right)`};
+  let lines;
+  if(frames){
+    lines=['f=1',`a=f\\to\\operatorname{mod}(f,${all.length})+1`];
+    const m=Math.max(1,...all.map(r=>r.out.length)),name=(k,d)=>`${d?'Y':'X'}_{${k}}`;
+    for(let k=0;k<4;k++)for(let d=0;d<2;d++){
+      const parts=all.map((r,i)=>{const v=r.out.map(q=>num(q[k][d]));while(v.length<m)v.push(v.length?v[v.length-1]:0);return`f=${i+1}:\\left[${v.join(',')}\\right]`});
+      lines.push(`${name(k,d)}=\\left\\{${parts.join(',')}\\right\\}`);
+    }
+    lines.push(`\\left(${poly(name,0)},${poly(name,1)}\\right)`);
+  }else if(list)lines=[line(all[0].out)];
+  else lines=all[0].out.map(q=>{const c=(k,d)=>`(${num(q[k][d])})`;return`\\left(${poly(c,0)},${poly(c,1)}\\right)`});
+  const total=all.reduce((n,r)=>n+r.out.length,0),most=Math.max(...all.map(r=>r.out.length));
+  $('out').value=total?lines.join('\n'):'';
+  let msg=frames?`${all.length} frames, ${total} curves.`:`${total} curves.`;
+  if(!total)msg+=' Lower the edge threshold or the shortest line.';
+  else if(most>10000)msg+=' A frame is over Desmos’s 10,000 list limit: raise the tolerance.';
+  else if($('out').value.length>500000)msg+=' This is large and may lag in Desmos: lower the resolution or frame rate.';
+  $('stat').textContent=msg;
+}
+async function loadVideo(file,id){
+  const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';
+  const wait=e=>new Promise((ok,no)=>{const t=setTimeout(no,8000);v.addEventListener(e,()=>{clearTimeout(t);ok()},{once:true});v.onerror=no});
+  const url=URL.createObjectURL(file);
+  try{
+    const ready=wait('loadeddata');v.src=url;v.load();await ready;
+    const fps=+$('fps').value,dur=Number.isFinite(v.duration)?v.duration:10,n=Math.max(1,Math.min(100,Math.floor(dur*fps))),got=[];
+    const k=Math.min(1,900/Math.max(v.videoWidth,v.videoHeight));
+    for(let i=0;i<n;i++){
+      const seeked=wait('seeked');v.currentTime=Math.min(dur-.01,(i+.5)/fps);await seeked;
+      if(id!==job)return;
+      const c=document.createElement('canvas');c.width=Math.round(v.videoWidth*k);c.height=Math.round(v.videoHeight*k);
+      c.getContext('2d').drawImage(v,0,0,c.width,c.height);got.push(c);
+      $('stat').textContent=`Reading frame ${i+1} of ${n}…`;
+    }
+    frames=got;img=got[0];update();
+  }catch(e){$('stat').textContent='That video couldn’t be read. Try a short MP4.'}
+  finally{URL.revokeObjectURL(url)}
+}
+let video=null;
+$('file').onchange=ev=>{
+  const f=ev.target.files[0];if(!f)return;
+  const id=++job;clearInterval(player);frames=img=null;all=[];$('out').value='';
+  video=f.type.startsWith('video/')?f:null;
+  if(video){loadVideo(f,id);return}
+  const r=new FileReader();
+  r.onload=()=>{const i=new Image();i.onload=()=>{if(id!==job)return;img=i;update()};i.onerror=()=>$('stat').textContent='That file couldn’t be read. Try a PNG or JPG.';i.src=r.result};
+  r.readAsDataURL(f);
+};
+$('fps').onchange=()=>{if(video){clearInterval(player);frames=img=null;all=[];loadVideo(video,++job)}};
+document.querySelectorAll('input[type=range]').forEach(r=>r.oninput=()=>{r.nextElementSibling.value=r.value;clearTimeout(timer);timer=setTimeout(update,200)});
+$('mode').onchange=write;
+$('bg').onchange=update;
+$('copy').onclick=async()=>{
+  const o=$('out');if(!o.value)return;
+  let ok=false;
+  try{await navigator.clipboard.writeText(o.value);ok=true}catch(e){o.select();ok=document.execCommand('copy')}
+  $('copy').textContent=ok?'Copied':'Select the text and copy it';
+  setTimeout(()=>$('copy').textContent='Copy equations',2000);
+};
+update();
+</script>
