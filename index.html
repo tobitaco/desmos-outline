@@ -19,6 +19,7 @@ textarea{width:100%;height:130px;margin-top:10px;background:var(--card);color:va
 <h1>Desmos outline maker</h1>
 <p>desmos.com/calculator<p>
 <p>Choose an image or a short video. Stay under 10000 curves for best performance. Appears between (0, 0) and (500, 500); zoom out to view in full. To run a video in Desmos: click the plus in the top left corner, select ticker, type "a" in Run, play the ticker.</p>
+<p>Some file formats not accepted.</p>
 <input type="file" id="file" accept="image/*,video/*">
 <p>Video frames per second <select id="fps"><option>5</option><option selected>10</option><option>15</option></select> (first 100 frames)</p>
 <canvas id="cv" width="600" height="400"></canvas>
@@ -34,6 +35,7 @@ textarea{width:100%;height:130px;margin-top:10px;background:var(--card);color:va
 <button id="copy">Copy equations</button>
 <textarea id="out" readonly aria-label="Desmos equations"></textarea>
 <p>In Desmos, click an empty expression line and paste. If the curves don’t show, check that each parameter t runs from 0 to 1, then zoom to fit. Be careful to only paste once; it may take a few seconds to load.</p>
+<p>Curve accessibility: click and hold colored dot next to main equation (last equation if video).</p>
 </main>
 <script>
 const $=id=>document.getElementById(id);let img,curves=[],H=0,timer;
